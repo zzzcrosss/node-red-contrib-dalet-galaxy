@@ -1,0 +1,35 @@
+
+{
+  "name": "node-red-contrib-dalet-webservice",
+  "version": "1.0.0",
+  "description": "Node-RED nodes for the Dalet Galaxy SOAP Web Services",
+  "keywords": [
+    "node-red",
+    "dalet",
+    "galaxy",
+    "soap",
+    "webservice",
+    "mam"
+  ],
+  "author": "ZZZCROSSS",
+  "license": "MIT",
+  "engines": {
+    "node": ">=14.0.0"
+  },
+  "node-red": {
+    "version": ">=1.0.0",
+    "nodes": {
+      "dalet-webservice": "dalet.js"
+    }
+  },
+  "files": [
+    "dalet.js",
+    "dalet.html",
+    "icons/",
+    "package.json",
+    "README.md"
+  ],
+  "dependencies": {
+    "fast-xml-parser": "^5.8.0"
+  }
+}

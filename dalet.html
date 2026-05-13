@@ -1,0 +1,576 @@
+<!-- ══════════════════════════════════════════════════════════
+     dalet-config  –  Config node
+     ══════════════════════════════════════════════════════════ -->
+<script type="text/html" data-template-name="dalet-config">
+  <div class="form-row">
+    <label for="node-config-input-name">
+      <i class="fa fa-tag"></i> Name
+    </label>
+    <input type="text" id="node-config-input-name" placeholder="Dalet Server">
+  </div>
+  <div class="form-row">
+    <label for="node-config-input-baseUrl">
+      <i class="fa fa-globe"></i> Base URL
+    </label>
+    <input type="text" id="node-config-input-baseUrl"
+           placeholder="http://host:8080/DaletWebService/services"
+           style="width:72%">
+  </div>
+  <div class="form-row">
+    <label for="node-config-input-username">
+      <i class="fa fa-user"></i> Username
+    </label>
+    <input type="text" id="node-config-input-username" placeholder="(optional)">
+  </div>
+  <div class="form-row">
+    <label for="node-config-input-password">
+      <i class="fa fa-lock"></i> Password
+    </label>
+    <input type="password" id="node-config-input-password" placeholder="(optional)">
+  </div>
+  <div class="form-tips">
+    Leave username and password empty if the server does not require authentication.<br>
+    If provided, login is performed automatically before the first request of each session.
+  </div>
+</script>
+
+<script type="text/javascript">
+RED.nodes.registerType("dalet-config", {
+  category: "config",
+  defaults: {
+    name:    { value: "" },
+    baseUrl: {
+      value: "http://mydalet.mydomain.my:8080/DaletWebService/services",
+      required: true
+    },
+  },
+  credentials: {
+    username: { type: "text"     },
+    password: { type: "password" },
+  },
+  label: function () {
+    return this.name || this.baseUrl || "Dalet Server";
+  },
+});
+</script>
+
+
+<!-- ══════════════════════════════════════════════════════════
+     dalet-request  –  Request node
+     ══════════════════════════════════════════════════════════ -->
+<script type="text/html" data-template-name="dalet-request">
+  <div class="form-row">
+    <label for="node-input-name">
+      <i class="fa fa-tag"></i> Name
+    </label>
+    <input type="text" id="node-input-name" placeholder="Dalet Request">
+  </div>
+
+  <div class="form-row">
+    <label for="node-input-server">
+      <i class="fa fa-server"></i> Server
+    </label>
+    <input type="text" id="node-input-server">
+  </div>
+
+  <!-- ── Method selector (menu + submenu via optgroup) ── -->
+  <div class="form-row">
+    <label for="node-input-method">
+      <i class="fa fa-cogs"></i> Method
+    </label>
+    <select id="node-input-method" style="width:72%">
+      <option value="">— select method —</option>
+    </select>
+  </div>
+
+  <!-- ── Live display of selected service / operation ── -->
+  <div class="form-row" id="dalet-method-preview" style="display:none;margin-left:105px">
+    <span style="font-size:11px;color:#888">
+      Service: <strong id="dalet-svc-lbl" style="color:#4a90d9"></strong>
+      &nbsp;›&nbsp;
+      Operation: <strong id="dalet-op-lbl" style="color:#4a90d9"></strong>
+    </span>
+  </div>
+
+  <!-- ── Load parameters ── -->
+  <div class="form-row" id="dalet-load-row" style="display:none">
+    <label></label>
+    <button id="dalet-load-btn" type="button"
+            style="padding:4px 10px;font-size:12px;cursor:pointer">
+      📖 Load parameters
+    </button>
+    <span id="dalet-load-spinner" style="display:none;margin-left:8px;font-size:12px;color:#888">
+      Loading…
+    </span>
+  </div>
+
+  <!-- ── Schema box ── -->
+  <div id="dalet-schema-wrap" style="display:none;margin-top:6px">
+    <div id="dalet-legend"
+         style="font-size:11px;color:#666;margin-bottom:4px;padding:4px 8px;background:#f5f5f5;border:1px solid #ddd;border-radius:3px">
+      <strong>Legend:</strong>&nbsp;
+      <code>[R]</code> = required &nbsp;|&nbsp;
+      <code>[O]</code> = optional
+    </div>
+    <pre id="dalet-schema-json"
+         style="background:#1e1e1e;color:#d4d4d4;padding:10px;border-radius:4px;
+                font-size:12px;overflow:auto;max-height:320px;margin:0;white-space:pre"></pre>
+    <div style="margin-top:4px;text-align:right">
+      <button id="dalet-copy-btn" type="button"
+              style="padding:3px 10px;font-size:12px;cursor:pointer">
+        📋 Copy
+      </button>
+      <span id="dalet-copy-ok"
+            style="display:none;font-size:11px;color:green;margin-left:6px">
+        Copied!
+      </span>
+    </div>
+  </div>
+
+  <!-- ── Schema error ── -->
+  <div id="dalet-schema-error"
+       style="display:none;margin-top:6px;padding:6px 10px;background:#fff0f0;
+              border:1px solid #f5a0a0;border-radius:3px;font-size:12px;color:#c00">
+  </div>
+
+  <div class="form-tips" style="margin-top:8px">
+    <b>Input</b> &rarr; <code>msg.payload</code> = JS object with the operation parameters (see WSDL).<br>
+    Runtime override: <code>msg.service</code> and <code>msg.operation</code>.<br>
+    <b>Output</b> &rarr; <code>msg.payload</code> = SOAP response (JS object).
+  </div>
+</script>
+
+<script type="text/javascript">
+/* ════════════════════════════════════════════════════════════
+   Full service map  Service → [ operations ]
+   (23 services, ~200 operations in alphabetical order)
+   ════════════════════════════════════════════════════════════ */
+(function () {
+  "use strict";
+
+  var SERVICES = [
+    { name: "AccessRightsService", ops: [
+        "getGroupCategoriesRights","getUserAssetsRights","getUserCategoriesRights",
+        "getUserTaskTypeRights","setGroupCategoriesRights","setUserCategoriesRights"
+    ]},
+    { name: "AssetService", ops: [
+        "addAssetSegmentToGroup","addAssetSegmentToGroupExtended","addAssetSegmentsToGroup",
+        "addAssetToGroup","copyGenealogy","copyInheritableLocators","copyInheritableMetadata",
+        "createAudioAsset","createBundleAsset","createCGAsset","createCGToVideoAssociation",
+        "createClipAsset","createClipAssets","createEDLAsset","createExtendedAsset",
+        "createGroupAsset","createImageAsset","createStoryAsset","createSubtitlesAsset",
+        "createSubtitlesToVideoAssociation","createTrackStackAsset","createTxVersionAsset",
+        "createVideoAsset","deleteAsset","deleteAssets",
+        "getAsset","getAssetUsage","getAssetsByAssetInfo","getAssetsByItemCode",
+        "getAssetsById","getAssetsInCategory","getAssetsInCategoryOrderedBy",
+        "getCGToVideoAssociationByMediaAsset","getGroupItemFields",
+        "getSubtitlesToVideoAssociationByMediaAsset",
+        "linkAssetToCategory","linkAssetToRunningOrderCategory",
+        "removeCGToVideoAssociation","removeItemFromGroup","removeLinkFromCategory",
+        "removeSubtitlesToVideoAssociation","renameAsset",
+        "setAssetItemCode","setAssetPrimaryCategory","setAssetStatus","setGroupItemFields"
+    ]},
+    { name: "AuthenticationService", ops: [
+        "login"
+    ]},
+    { name: "CategoriesQuotaService", ops: [
+        "associateQuotaRuleToCategory","createQuotaRule","deleteQuotaRule",
+        "disassociateQuotaRuleFromCategory","getAllQuotaRules",
+        "getCategoryIdsAssociatedToQuotaRule","getCategoryQuotaStatus",
+        "getQuotaRule","updateQuotaRule"
+    ]},
+    { name: "CategoryService", ops: [
+        "createCategory","createShotList","deleteCategory",
+        "getCategoriesByIds","getCategoriesByPath","getCategory",
+        "getOrCreateCategoryIdByPath","getSubCategories","updateCategory"
+    ]},
+    { name: "ConfigurationService", ops: [
+        "getAllCGAssetTypes","getAllDataFieldTypes","getAllDataFields",
+        "getAllDeployedSolrIndexes","getAllExtendedAssetTypes","getAllLanguages",
+        "getAllLocatorFamilies","getAllLocatorsTypes","getAllStatuses","getAllStations",
+        "getAllStoryTemplates","getAllStudios","getAllSubtitlesAssetTypes",
+        "getAllTrackStackTemplates","getAllUserTaskAssetTypes",
+        "getDataFieldTypeByName","getDataFieldsByNames","getGroupMediaFormatInfos",
+        "getMediaFormatDescription","getMediaFormatInfos","getMediaMigrationPolicyInfos",
+        "getStorageUnits","getUserMediaFormatInfos"
+    ]},
+    { name: "GlossaryService", ops: [
+        "createGlossaryValue","deleteGlossaryValue","getAllGlossaryTypes",
+        "getGlossaryRootValuesByGlossaryType","getGlossaryTypeById",
+        "getGlossaryValueEquivalenceSetByGlossaryValueId",
+        "getGlossaryValueEquivalenceSetsByGlossaryValueIds",
+        "getGlossaryValuesByAssetInfo","getGlossaryValuesByIds",
+        "getGlossaryValuesByLabel","getGlossaryValuesByParent",
+        "moveGlossaryValue","updateGlossaryValue"
+    ]},
+    { name: "JobService", ops: [
+        "abortJob","getAllMigrationRules","getAllRenderingRules",
+        "getJobState","getJobsByCriteria","getMigrationJobs",
+        "setJobPriority","submitMigrationRule","submitRenderAssetsJob",
+        "submitRenderEDLJob","submitRenderMediaSegmentsJob",
+        "submitRenderingRule","submitTranscodeJob"
+    ]},
+    { name: "LocatorService", ops: [
+        "createMediaAssetLocators","getLocatorsByIds",
+        "getMediaAssetLocatorsByAssetId","getMediaAssetLocatorsByLocatorType",
+        "getMediaAssetLocatorsByPosition","getMediaAssetsLocators",
+        "removeLocators","updateLocators"
+    ]},
+    { name: "LockingService", ops: [
+        "generateLockingToken","getObjectsLockingInfo",
+        "lockObject","renewClientLocks","unlockObject"
+    ]},
+    { name: "MediaService", ops: [
+        "createAudioMediaInfo","createFileMediaInfo","createFileMediaInfoWithFormat",
+        "createImageMediaInfo","createSubtitlesMediaInfo","createVideoMediaInfo",
+        "deleteMediaInfo","getMediaInfo","getMediaInfoByAssetId","getMediaInfoByAssetIds",
+        "renameMediaInfoFileName","updateAudioMediaInfo","updateFileMediaInfo",
+        "updateImageMediaInfo","updateSubtitlesMediaInfo","updateVideoMediaInfo"
+    ]},
+    { name: "MetadataService", ops: [
+        "addMetadataToObject","addMetadataToObjects","addRow",
+        "appendValueToObjects","getObjectMetadata","getObjectMetadataByFields",
+        "getObjectsExtendedFields","getObjectsMetadataByDataFields",
+        "getObjectsMetadataByFields","getTableOfType","getTableTypes",
+        "removeMetadataFromObject","removeRow","removeValueFromObject",
+        "updateObjectMetadata","updateRow"
+    ]},
+    { name: "ObjectLogService", ops: [
+        "getModifiedAssetsLog","getModifiedCategoriesLog","getModifiedLocatorsLog",
+        "getModifiedMediasLog","getModifiedWireLog","getPurgedAssetsLog",
+        "getPurgedCategoriesLog","getPurgedLocatorsLog","getPurgedMediasLog"
+    ]},
+    { name: "PlanningService", ops: [
+        "createPlanningEvent","createStoryToPlanningEventAssociations",
+        "deletePlanningEvent","getPlanningAreas","getPlanningEventByStory",
+        "getPlanningEventById","getPlanningEvents","getPlanningEventsByAssetInfo",
+        "getStoryIdsByPlanningEvent","removeStoryToPlanningEventAssociations",
+        "updatePlanningEvent"
+    ]},
+    { name: "RecordingJobService", ops: [
+        "getAvailableStudiosForStation","getRecordingJob",
+        "getRecordingJobsOfStudioByRange","removeScheduledRecording",
+        "scheduleAutomationRecording","scheduleAutomationRecordingOnAnyStudio",
+        "scheduleRecording","scheduleRecordingOnAnyStudio","updateScheduledRecording"
+    ]},
+    { name: "RundownService", ops: [
+        "createAssetItemInRundown","createAssetItemInRundownV2",
+        "createBlockItemInRundown","createBlockItemInRundownV2",
+        "createFullRundown","createRundown","createStoryInRundown",
+        "deleteAssetItemFromRundown","deleteBlockItemFromRundown",
+        "deleteItemsFromRundown","deleteRundown",
+        "getBroadcastReportByRange","getItemOnAirStatus",
+        "getItemsOnAirStatusExtended","getRundownItemFields",
+        "getRundownItemsFields","getRundowns","getRundownsByRange",
+        "setRundownItemFields","updateRundown"
+    ]},
+    { name: "SetupService", ops: [
+        "defineCustomAudioFormat","defineCustomImageFormat",
+        "defineCustomSubtitlesFormat","defineCustomVideoFormat",
+        "defineExternalStorageUnit","defineLocalStorageUnit",
+        "defineRemoteStorageUnit","deleteCustomMediaFormat",
+        "deleteStorageUnit","editFormatAlias","setFormatUseOnSite"
+    ]},
+    { name: "StoryContentService", ops: [
+        "getStoryContent","getStoryContentExtended","getStoryContentWithoutHTML",
+        "insertStoryContentInPosition","insertStoryContentInSection",
+        "setStoryContent","setStoryContentExtended"
+    ]},
+    { name: "TrackStackService", ops: [
+        "addSourceMediaToBundle","addVersionToBundleAsset",
+        "associateVersionToTrackStack","fillTrackInTrackStack",
+        "getTrackStackVersionsInformation","setBundleAsset"
+    ]},
+    { name: "TxVersionContentService", ops: [
+        "createTxVersionPartSegmentByLocator","getLocatorTypeId",
+        "getParticipants","getTxParts","setParticipants","setTxParts"
+    ]},
+    { name: "UserService", ops: [
+        "addUserToGroup","createGroup","createUser","deleteGroup","deleteUser",
+        "getAllGroups","getGroupsByUser","getUser","getUserAssociatedCategories",
+        "getUserByLogin","getUsersByGroup","removeUserFromGroup",
+        "updateGroup","updateUser"
+    ]},
+    { name: "WireService", ops: [
+        "createWireFromStory","getAllWireTypes","getRootWireFolder",
+        "getSubWireFolders","getWire","getWireFolder","getWiresInWireFolder"
+    ]},
+    { name: "WorkflowService", ops: [
+        "abortWorkflowInstances","completeUserTask","getAllWorkflowDefinitions",
+        "getWorkflowInstanceById","getWorkflowInstancesByAssetId",
+        "getWorkflowInstancesByIds","retryWorkflowInstanceById",
+        "startUserTask","startWorkflowOnAsset","unassignUserTask","updateUserTask"
+    ]},
+  ];
+
+  /* ─ Helpers ─ */
+
+  function buildMethodSelect($sel, currentVal) {
+    $sel.empty();
+    $sel.append('<option value="">— select method —</option>');
+    SERVICES.forEach(function (svc) {
+      var $grp = $("<optgroup>").attr("label", "📂 " + svc.name);
+      svc.ops.forEach(function (op) {
+        var val = svc.name + "|" + op;
+        var $opt = $("<option>").val(val).text("   " + op);
+        if (val === currentVal) $opt.prop("selected", true);
+        $grp.append($opt);
+      });
+      $sel.append($grp);
+    });
+  }
+
+  function updatePreview(val) {
+    var $preview = $("#dalet-method-preview");
+    if (!val) { $preview.hide(); return; }
+    var parts = val.split("|");
+    if (parts.length < 2) { $preview.hide(); return; }
+    $("#dalet-svc-lbl").text(parts[0]);
+    $("#dalet-op-lbl").text(parts[1]);
+    $preview.show();
+  }
+
+  /* ─ Node registration ─ */
+
+  RED.nodes.registerType("dalet-request", {
+    category:     "Dalet",
+    color:        "#f28d0a",
+    defaults: {
+      name:      { value: "" },
+      server:    { value: "", type: "dalet-config", required: true },
+      service:   { value: "" },
+      operation: { value: "" },
+    },
+    inputs:  1,
+    outputs: 1,
+    icon:    "dalet.svg",
+    paletteLabel: "dalet request",
+
+    label: function () {
+      if (this.name)      return this.name;
+      if (this.operation) return this.service + " › " + this.operation;
+      return "dalet request";
+    },
+
+    labelStyle: function () {
+      return this.name ? "node_label_italic" : "";
+    },
+
+    oneditprepare: function () {
+      var node       = this;
+      var $sel       = $("#node-input-method");
+      var currentVal = (node.service && node.operation)
+                       ? node.service + "|" + node.operation
+                       : "";
+
+      buildMethodSelect($sel, currentVal);
+      updatePreview(currentVal);
+
+      // Show/hide "Load parameters" button when method changes
+      function toggleLoadBtn(val) {
+        if (val) {
+          $("#dalet-load-row").show();
+        } else {
+          $("#dalet-load-row").hide();
+          $("#dalet-schema-wrap").hide();
+          $("#dalet-schema-error").hide();
+        }
+      }
+      toggleLoadBtn(currentVal);
+
+      $sel.on("change", function () {
+        var val = $(this).val();
+        updatePreview(val);
+        toggleLoadBtn(val);
+        // Reset schema box on method change
+        $("#dalet-schema-wrap").hide();
+        $("#dalet-schema-error").hide();
+      });
+
+      // Load parameters button
+      $("#dalet-load-btn").on("click", function () {
+        var val = $sel.val();
+        if (!val) return;
+        var parts     = val.split("|");
+        var service   = parts[0];
+        var operation = parts[1];
+        var serverId  = $("#node-input-server").val();
+
+        if (!serverId) {
+          $("#dalet-schema-error").text("Please select a server first.").show();
+          $("#dalet-schema-wrap").hide();
+          return;
+        }
+
+        $("#dalet-load-btn").prop("disabled", true);
+        $("#dalet-load-spinner").show();
+        $("#dalet-schema-wrap").hide();
+        $("#dalet-schema-error").hide();
+
+        $.get(
+          "dalet/schema",
+          { configId: serverId, service: service, operation: operation }
+        )
+        .done(function (data) {
+          if (data && data.ok) {
+            $("#dalet-schema-json").text(data.annotated);
+            $("#dalet-schema-wrap").show();
+            $("#dalet-schema-error").hide();
+          } else {
+            var msg = (data && data.error) ? data.error : "Unknown error";
+            $("#dalet-schema-error").text(msg).show();
+            $("#dalet-schema-wrap").hide();
+          }
+        })
+        .fail(function (xhr) {
+          var msg = "Error communicating with Node-RED server.";
+          try {
+            var json = JSON.parse(xhr.responseText);
+            if (json && json.error) msg = json.error;
+          } catch (_) {}
+          $("#dalet-schema-error").text(msg).show();
+          $("#dalet-schema-wrap").hide();
+        })
+        .always(function () {
+          $("#dalet-load-btn").prop("disabled", false);
+          $("#dalet-load-spinner").hide();
+        });
+      });
+
+      // Copy button — copies JSON text (WITH comments, WITHOUT legend)
+      $("#dalet-copy-btn").on("click", function () {
+        var text = $("#dalet-schema-json").text();
+        if (!text) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            showCopyOk();
+          });
+        } else {
+          // Fallback for older browsers
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity  = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          showCopyOk();
+        }
+      });
+
+      function showCopyOk() {
+        var $ok = $("#dalet-copy-ok");
+        $ok.show();
+        setTimeout(function () { $ok.hide(); }, 2000);
+      }
+    },
+
+    oneditsave: function () {
+      var val   = $("#node-input-method").val() || "";
+      var parts = val.split("|");
+      this.service   = parts[0] || "";
+      this.operation = parts[1] || "";
+    },
+  });
+
+}());
+</script>
+
+
+<!-- ══════════════════════════════════════════════════════════
+     Help panels
+     ══════════════════════════════════════════════════════════ -->
+<script type="text/html" data-help-name="dalet-request">
+  <p>Calls a SOAP operation on the <b>Dalet Galaxy Web Services</b>.</p>
+
+  <h3>Configuration</h3>
+  <dl class="message-properties">
+    <dt>Server</dt>
+    <dd>Config node holding the Dalet Galaxy base URL and credentials.</dd>
+    <dt>Method</dt>
+    <dd>
+      Select the service (group) and operation (item) from the dropdown.
+      All 23 available services are listed as option groups.
+    </dd>
+  </dl>
+
+  <h3>Input</h3>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">object</span></dt>
+    <dd>
+      Operation parameters as a JS object.<br>
+      Key names must match the WSDL element names.<br>
+      Use the <b>Load parameters</b> button to get an annotated template.
+    </dd>
+    <dt class="optional">service <span class="property-type">string</span></dt>
+    <dd>Runtime override for the service name (e.g. <code>"AssetService"</code>).</dd>
+    <dt class="optional">operation <span class="property-type">string</span></dt>
+    <dd>Runtime override for the operation name (e.g. <code>"getAsset"</code>).</dd>
+  </dl>
+
+  <h3>Output</h3>
+  <dl class="message-properties">
+    <dt>payload <span class="property-type">object | any</span></dt>
+    <dd>
+      Deserialized SOAP response.<br>
+      If the response contains a single <code>&lt;return&gt;</code> element,
+      it is unwrapped automatically.
+    </dd>
+  </dl>
+
+  <h3>Authentication</h3>
+  <p>
+    Login is performed automatically on the first request when credentials are set.
+    If the session expires, the node re-authenticates transparently before
+    propagating any error.
+  </p>
+
+  <h3>Examples</h3>
+
+  <b>Fetch an asset by ID</b>
+  <pre>Method: AssetService › getAsset
+msg.payload = { "assetId": 12345 }</pre>
+
+  <b>Read metadata</b>
+  <pre>Method: MetadataService › getObjectMetadata
+msg.payload = {
+  "objectId": 12345,
+  "objectType": "ASSET",
+  "firstIndex": 0,
+  "maxResults": 100
+}</pre>
+
+  <b>Start a workflow</b>
+  <pre>Method: WorkflowService › startWorkflowOnAsset
+msg.payload = {
+  "assetId": 12345,
+  "workflowDefinitionId": 7
+}</pre>
+
+  <h3>References</h3>
+  <ul>
+    <li>Service list: <code>http://&lt;host&gt;:8080/DaletWebService/services/</code></li>
+    <li>Single WSDL: <code>…/services/&lt;ServiceName&gt;?wsdl</code></li>
+  </ul>
+</script>
+
+<script type="text/html" data-help-name="dalet-config">
+  <p>Connection settings for the <b>Dalet Galaxy SOAP Web Services</b>.</p>
+  <dl class="message-properties">
+    <dt>Base URL</dt>
+    <dd>
+      Root CXF endpoint, e.g.<br>
+      <code>http://host:8080/DaletWebService/services</code>
+    </dd>
+    <dt>Username / Password</dt>
+    <dd>
+      Dalet Galaxy credentials. Leave empty if the server
+      does not require authentication.
+    </dd>
+  </dl>
+  <p>
+    The session is created automatically on first use
+    and renewed transparently if it expires.
+  </p>
+</script>
